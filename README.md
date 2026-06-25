@@ -1,245 +1,92 @@
-ADNI Baseline MRI Progression Prediction
+# ADNI Baseline MRI Progression Prediction
 
-ADNI baseline T1 MRI 데이터를 이용해
-MCI(Mild Cognitive Impairment) 환자의 향후 진행 여부를 예측하는 프로젝트입니다.
+ADNI baseline T1 MRI를 이용해, **baseline 시점에 MCI(경도인지장애) 상태인 환자가
+이후 알츠하이머로 진행할지 여부를 예측**하는 프로젝트입니다.
 
-모든 대상자는 baseline 시점에서 MCI 상태이며,
-모델은 이후 임상 경과를 기준으로 다음 두 클래스를 분류합니다.
+- **sMCI** (Stable MCI) : 증상 유지
+- **pMCI** (Progressive MCI) : 알츠하이머로 진행
 
-sMCI : Stable MCI (증상 유지)
-pMCI : Progressive MCI (알츠하이머 진행)
-프로젝트 구조
+> 현재 진단(CN/MCI/AD) 분류가 아니라 **미래 진행 예측(progression prediction)** 과제입니다.
+> Follow-up MRI는 입력으로 사용하지 않으며, baseline MRI만 사용합니다.
 
-ADNI_Project/
+---
 
-shared/
-    config.py
-    check_data.py
-    make_split.py
-    eda_report.py
-    utils.py
-pipeline_3d/
-    data_loader.py
-    model.py
-    train.py
-    evaluate.py
-    inference.py
-    gradcam.py
-pipeline_2d/
-    extract_slices.py
-    data_loader.py
-    model.py
-    train.py
-    evaluate.py
-    inference.py
-    gradcam.py
-Clean_Nifti_Dataset/
-ADNI_2D_Slices/
-outputs/
+## 결과 (Patient-level)
 
-파이프라인 설명
-3D Pipeline
+| Model | Accuracy | ROC-AUC | F1 |
+|---|---|---|---|
+| MRI only (2D CNN) | 0.583 | 0.600 | 0.737 |
+| Clinical only (MLP) | 0.708 | 0.750 | 0.759 |
+| MRI + Clinical | 0.667 | 0.657 | 0.733 |
 
-전체 MRI 볼륨(NIfTI)을 입력으로 사용
-3D CNN 기반
-공간 정보를 가장 잘 보존함
-계산량이 크고 느림
+→ MRI 단독으로는 진행 예측에 한계가 있으며, 인지기능 점수(Clinical)가
+   더 강한 예측 신호임을 실험으로 확인.
 
+---
 
-2D Pipeline
-MRI에서 일부 slice만 추출해 사용
-ResNet18 기반
-가볍고 빠름
-전체 3D 구조 정보 일부 손실
+## 데이터셋
 
-두 파이프라인은 서로 독립적으로 동작합니다.
+- 출처: ADNI1, baseline T1 MRI
+- 구성: pMCI 93 / sMCI 67 (total 160)
+- 라벨링: DXSUM 진단 타임라인 기반으로 sMCI/pMCI 직접 분류
+- **patient-level split** 적용 (같은 환자가 train/val/test에 섞이지 않음)
 
-데이터셋 구조
+> ADNI 데이터 사용 정책상 원본 MRI 및 파생 데이터는 저장소에 포함하지 않습니다.
 
-Clean_Nifti_Dataset/
+---
 
-pMCI/
-sMCI/
+## 파이프라인
 
-현재 데이터셋:
+두 파이프라인이 독립적으로 동작합니다.
 
-pMCI: 93
-sMCI: 67
-total: 160
-필수 외부 파일
+| | 입력 | 모델 | 특징 |
+|---|---|---|---|
+| **3D** | 전체 MRI 볼륨 | 3D CNN | 공간 정보 보존, 계산량 큼 |
+| **2D** | coronal slice 추출 | ResNet18 | 가볍고 빠름, 3D 정보 일부 손실 |
 
-ADNI 데이터 사용 제한 정책 때문에
-원본 MRI 및 파생 영상 데이터는 저장소에 포함되어 있지 않습니다.
+2D 파이프라인은 해마·내측두엽을 근사하기 위해 coronal 중앙부 slice(40~60%)를 사용하며,
+patient-level 확률 평균으로 환자 단위 예측을 계산합니다.
 
-사용자는 아래 파일들을 별도로 준비해야 합니다.
+---
 
-필수 파일
+## 프로젝트 구조
 
-DXSUM.rda
+\`\`\`
+shared/        # 공통: config, 데이터 확인, split, EDA
+pipeline_3d/   # 3D CNN 파이프라인 (data_loader ~ gradcam)
+pipeline_2d/   # 2D ResNet18 파이프라인 (extract_slices ~ gradcam)
+\`\`\`
 
-ADNI 진단 타임라인 파일
-baseline MCI 환자를 sMCI / pMCI 로 라벨링할 때 사용
+---
 
-idaSearch.csv
+## 실행
 
-ADNI 이미지 메타데이터 CSV
-사용할 MRI 목록 생성에 사용
+\`\`\`bash
+pip install -r requirements.txt
 
-ADNI/
+# 공통 전처리
+python shared/check_data.py      # 데이터 무결성 검사
+python shared/make_split.py      # patient-level train/val/test 분할
+python shared/eda_report.py      # MRI shape·voxel spacing 통계
 
-ADNI에서 다운로드한 원본 MRI DICOM 폴더
-NIfTI 변환 시 사용
+# 2D 파이프라인
+python pipeline_2d/extract_slices.py --overwrite
+python pipeline_2d/train.py --epochs 20 --batch-size 16 --image-size 224
+python pipeline_2d/evaluate.py
+python pipeline_2d/gradcam.py --input <slice.png>
 
-예상 구조:
+# 3D 파이프라인
+python pipeline_3d/train.py --epochs 30 --target-shape 96,96,96 --batch-size 1
+python pipeline_3d/evaluate.py
+python pipeline_3d/gradcam.py --input <volume.nii>
+\`\`\`
 
-ADNI_Project/
+---
 
-ADNI/
-DXSUM.rda
-idaSearch.csv
-선택 파일
+## 필요한 외부 파일
 
-Chunks_5_22_2026.csv
+ADNI에서 직접 받아야 하는 파일 (저장소 미포함):
 
-ADNI 다운로드 chunk 메타데이터 파일
-conversion pipeline 사용 시 필요할 수 있음
-
-fs_license/license.txt
-
-FastSurfer 실행 시 필요
-FreeSurfer license 파일
-GitHub 업로드 금지
-생성되는 파일
-
-아래 파일들은 실행 시 자동 생성되므로 GitHub에 포함하지 않아도 됩니다.
-
-pmci_smci_labels.csv
-final_cohort.csv
-Clean_Nifti_Dataset/
-ADNI_2D_Slices/
-outputs/
-fastsurfer_output/
-설치
-
-/Library/Developer/CommandLineTools/usr/bin/python3 -m pip install -r requirements.txt
-
-공통 전처리 단계
-1. 데이터 확인
-
-/Library/Developer/CommandLineTools/usr/bin/python3 shared/check_data.py
-
-데이터셋 무결성 검사
-파일 구조 확인
-2. Train / Validation / Test 분할
-
-/Library/Developer/CommandLineTools/usr/bin/python3 shared/make_split.py
-
-생성 파일:
-
-outputs/split_manifest.csv
-
-특징:
-
-환자 단위(patient-level) split
-같은 환자 데이터가 서로 다른 split에 섞이지 않음
-3. EDA 실행
-
-/Library/Developer/CommandLineTools/usr/bin/python3 shared/eda_report.py
-
-MRI shape 통계 생성
-voxel spacing 분석
-3D CNN Pipeline
-Smoke Test
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_3d/train.py --epochs 2 --target-shape 64,64,64 --batch-size 1
-
-본 학습
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_3d/train.py --epochs 30 --target-shape 96,96,96 --batch-size 1
-
-평가
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_3d/evaluate.py
-
-단일 환자 추론
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_3d/inference.py --input Clean_Nifti_Dataset/pMCI/023_S_0030_I7526.nii
-
-Grad-CAM 시각화
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_3d/gradcam.py --input Clean_Nifti_Dataset/pMCI/023_S_0030_I7526.nii
-
-2D ResNet18 Slice Pipeline
-
-MRI에서 일부 2D slice를 추출해 분류하는 방식입니다.
-
-기본 Slice 전략
-axis: coronal
-relative positions:
-40%
-45%
-50%
-55%
-60%
-
-중앙 coronal slice 근처를 사용해
-hippocampus 및 medial temporal lobe 영역을 근사적으로 반영합니다.
-
-※ 실제 hippocampus segmentation은 아닙니다.
-
-Slice 추출
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_2d/extract_slices.py --overwrite
-
-생성 구조:
-
-ADNI_2D_Slices/
-
-train/
-val/
-test/
-
-특징:
-
-split_manifest.csv 기반 추출
-같은 환자 slice가 서로 다른 split에 섞이지 않음
-Smoke Test
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_2d/train.py --epochs 1 --batch-size 8 --image-size 64 --no-pretrained
-
-본 학습
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_2d/train.py --epochs 20 --batch-size 16 --image-size 224
-
-pretrained weight 다운로드 실패 시
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_2d/train.py --epochs 20 --batch-size 16 --image-size 224 --no-pretrained
-
-평가
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_2d/evaluate.py
-
-2D pipeline은:
-
-slice-level metric
-patient-level metric
-
-둘 다 저장합니다.
-
-patient-level prediction은
-같은 환자의 여러 slice prediction probability 평균으로 계산됩니다.
-
-단일 Slice 추론
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_2d/inference.py --input ADNI_2D_Slices/test/pMCI/035_S_0997_coronal_096.png
-
-Grad-CAM 시각화
-
-/Library/Developer/CommandLineTools/usr/bin/python3 pipeline_2d/gradcam.py --input ADNI_2D_Slices/test/pMCI/035_S_0997_coronal_096.png
-
-참고 사항
-본 프로젝트는 현재 진단(CN/MCI/AD) 분류가 아니라 미래 progression prediction task입니다.
-Follow-up MRI는 입력으로 사용하지 않습니다.
-Patient-level split은 필수입니다.
-2D pipeline은 빠르고 가볍지만 3D 공간 정보를 일부 잃습니다.
-3D pipeline은 MRI 구조 정보를 더 잘 보존하지만 계산량이 큽니다.
+- `DXSUM.rda` — 진단 타임라인 (sMCI/pMCI 라벨링용)
+- `idaSearch.csv` — MRI 메타데이터
+- `ADNI/` — 원본 MRI DICOM 폴더
